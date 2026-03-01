@@ -8,8 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
+import google.generativeai as genai
 
 load_dotenv()
 
@@ -58,12 +57,24 @@ def execute_python_code(code: str) -> dict:
 
 # ---------------- AI Error Analyzer ----------------
 
+from pydantic import BaseModel
+from typing import List
+import google.generativeai as genai
+import json
+
+genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+
+class ErrorAnalysis(BaseModel):
+    error_lines: List[int]
+
 def analyze_error_with_ai(code: str, tb: str) -> List[int]:
-    client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+
+    model = genai.GenerativeModel("gemini-1.5-flash")
 
     prompt = f"""
 Analyze the Python code and traceback below.
-Return ONLY the line number(s) where the error occurred.
+Return ONLY a JSON object like this:
+{{ "error_lines": [line_numbers] }}
 
 CODE:
 {code}
@@ -72,27 +83,14 @@ TRACEBACK:
 {tb}
 """
 
-    response = client.models.generate_content(
-        model="gemini-2.0-flash-exp",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=types.Schema(
-                type=types.Type.OBJECT,
-                properties={
-                    "error_lines": types.Schema(
-                        type=types.Type.ARRAY,
-                        items=types.Schema(type=types.Type.INTEGER)
-                    )
-                },
-                required=["error_lines"]
-            )
-        )
-    )
+    response = model.generate_content(prompt)
 
-    result = ErrorAnalysis.model_validate_json(response.text)
-    return result.error_lines
-
+    try:
+        data = json.loads(response.text)
+        result = ErrorAnalysis(**data)
+        return result.error_lines
+    except:
+        return []
 
 # ---------------- Endpoint ----------------
 
